@@ -12,6 +12,14 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPOS_FILE = PROJECT_ROOT / "data" / "repos.json"
 REPOS_DIR = PROJECT_ROOT / "repos"
+LICENSE_FILENAMES = (
+    "LICENSE",
+    "LICENSE.txt",
+    "LICENSE.md",
+    "COPYING",
+    "COPYING.txt",
+    "NOTICE",
+)
 
 
 def load_repositories(path: Path) -> list[Any]:
@@ -105,6 +113,15 @@ def get_head_commit(repo: str, repository_dir: Path) -> str | None:
     return commit
 
 
+def find_license_files(repository_dir: Path) -> list[str]:
+    """Return recognized license filenames found at the repository root."""
+    return [
+        filename
+        for filename in LICENSE_FILENAMES
+        if (repository_dir / filename).is_file()
+    ]
+
+
 def write_repositories(path: Path, repositories: list[Any]) -> None:
     """Write the updated repository manifest with stable formatting."""
     with path.open("w", encoding="utf-8", newline="\n") as file:
@@ -113,7 +130,7 @@ def write_repositories(path: Path, repositories: list[Any]) -> None:
 
 
 def main() -> int:
-    """Clone enabled repositories and record their HEAD commits."""
+    """Clone enabled repositories and record commit and license metadata."""
     try:
         repositories = load_repositories(REPOS_FILE)
         REPOS_DIR.mkdir(parents=True, exist_ok=True)
@@ -167,6 +184,14 @@ def main() -> int:
             continue
 
         entry["commit"] = commit
+        license_files = find_license_files(destination)
+        entry["license_files"] = license_files
+        entry["license_detected"] = None
+
+        if license_files:
+            print(f"[license] {repo}: {', '.join(license_files)}")
+        else:
+            print(f"[license] {repo}: no root license file found")
 
     if failures:
         print(f"Collection finished with {failures} error(s).", file=sys.stderr)
@@ -178,7 +203,7 @@ def main() -> int:
         print(f"[error] Could not write repository manifest: {error}", file=sys.stderr)
         return 1
 
-    print(f"[write] Updated commit SHAs in {REPOS_FILE}")
+    print(f"[write] Updated repository metadata in {REPOS_FILE}")
     print("Collection finished successfully.")
     return 0
 

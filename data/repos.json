@@ -3,48 +3,80 @@
     "repo": "jax-ml/jax",
     "url": "https://github.com/jax-ml/jax.git",
     "include": true,
-    "commit": "b5f0b86b385b4f6b5229b4ab908de9ca947c5d66"
+    "commit": "b5f0b86b385b4f6b5229b4ab908de9ca947c5d66",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   },
   {
     "repo": "google/flax",
     "url": "https://github.com/google/flax.git",
     "include": true,
-    "commit": "3845cd941252899ccc795a44eea2c8740f3c5946"
+    "commit": "3845cd941252899ccc795a44eea2c8740f3c5946",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   },
   {
     "repo": "google-deepmind/optax",
     "url": "https://github.com/google-deepmind/optax.git",
     "include": true,
-    "commit": "2edbcbe2390da13983b92cbef94ac0460ecde1c5"
+    "commit": "2edbcbe2390da13983b92cbef94ac0460ecde1c5",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   },
   {
     "repo": "google/orbax",
     "url": "https://github.com/google/orbax.git",
     "include": true,
-    "commit": "d2380e2e14302b9a47ff1522705cd6675a3a64b9"
+    "commit": "d2380e2e14302b9a47ff1522705cd6675a3a64b9",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   },
   {
     "repo": "google/grain",
     "url": "https://github.com/google/grain.git",
     "include": true,
-    "commit": "f1d351f4a1e1b5833950343e75dd92485184edfc"
+    "commit": "f1d351f4a1e1b5833950343e75dd92485184edfc",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   },
   {
     "repo": "AI-Hypercomputer/maxtext",
     "url": "https://github.com/AI-Hypercomputer/maxtext.git",
     "include": true,
-    "commit": "f5f911d7379dad98f2fe8fd80449fb189771ece8"
+    "commit": "f5f911d7379dad98f2fe8fd80449fb189771ece8",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   },
   {
     "repo": "google-deepmind/simply",
     "url": "https://github.com/google-deepmind/simply.git",
     "include": true,
-    "commit": "2f82d1c61375a28b492a798f09525cf197b2d191"
+    "commit": "2f82d1c61375a28b492a798f09525cf197b2d191",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   },
   {
     "repo": "google/tunix",
     "url": "https://github.com/google/tunix.git",
     "include": true,
-    "commit": "30964495239ee9d41044ba0afe6fb2a1cb448d93"
+    "commit": "30964495239ee9d41044ba0afe6fb2a1cb448d93",
+    "license_files": [
+      "LICENSE"
+    ],
+    "license_detected": null
   }
 ]
