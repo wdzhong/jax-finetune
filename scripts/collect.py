@@ -20,6 +20,10 @@ LICENSE_FILENAMES = (
     "COPYING.txt",
     "NOTICE",
 )
+APACHE_2_0_MARKERS = (
+    "Apache License",
+    "Version 2.0, January 2004",
+)
 
 
 def load_repositories(path: Path) -> list[Any]:
@@ -122,6 +126,24 @@ def find_license_files(repository_dir: Path) -> list[str]:
     ]
 
 
+def detect_license(repository_dir: Path, license_files: list[str]) -> str | None:
+    """Detect Apache 2.0 when every recorded license file clearly matches."""
+    if not license_files:
+        return None
+
+    for filename in license_files:
+        try:
+            text = (repository_dir / filename).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            print(f"[warning] Could not read {filename}: {error}", file=sys.stderr)
+            return None
+
+        if not all(marker in text for marker in APACHE_2_0_MARKERS):
+            return None
+
+    return "Apache-2.0"
+
+
 def write_repositories(path: Path, repositories: list[Any]) -> None:
     """Write the updated repository manifest with stable formatting."""
     with path.open("w", encoding="utf-8", newline="\n") as file:
@@ -186,12 +208,13 @@ def main() -> int:
         entry["commit"] = commit
         license_files = find_license_files(destination)
         entry["license_files"] = license_files
-        entry["license_detected"] = None
+        entry["license_detected"] = detect_license(destination, license_files)
 
         if license_files:
             print(f"[license] {repo}: {', '.join(license_files)}")
         else:
             print(f"[license] {repo}: no root license file found")
+        print(f"[detected] {repo}: {entry['license_detected'] or 'unknown'}")
 
     if failures:
         print(f"Collection finished with {failures} error(s).", file=sys.stderr)

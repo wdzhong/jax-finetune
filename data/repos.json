@@ -7,7 +7,7 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   },
   {
     "repo": "google/flax",
@@ -17,7 +17,7 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   },
   {
     "repo": "google-deepmind/optax",
@@ -27,7 +27,7 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   },
   {
     "repo": "google/orbax",
@@ -37,7 +37,7 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   },
   {
     "repo": "google/grain",
@@ -47,7 +47,7 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   },
   {
     "repo": "AI-Hypercomputer/maxtext",
@@ -57,7 +57,7 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   },
   {
     "repo": "google-deepmind/simply",
@@ -67,7 +67,7 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   },
   {
     "repo": "google/tunix",
@@ -77,6 +77,6 @@
     "license_files": [
       "LICENSE"
     ],
-    "license_detected": null
+    "license_detected": "Apache-2.0"
   }
 ]
