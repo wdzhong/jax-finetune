@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import os
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +15,7 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPOS_FILE = PROJECT_ROOT / "data" / "repos.json"
 REPOS_DIR = PROJECT_ROOT / "repos"
+RAW_DATASET_FILE = PROJECT_ROOT / "data" / "raw" / "code.jsonl"
 LICENSE_FILENAMES = (
     "LICENSE",
     "LICENSE.txt",
@@ -24,6 +28,14 @@ APACHE_2_0_MARKERS = (
     "Apache License",
     "Version 2.0, January 2004",
 )
+EXCLUDED_SOURCE_DIRECTORIES = {
+    ".git",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "build",
+    "dist",
+}
 
 
 def load_repositories(path: Path) -> list[Any]:
@@ -144,6 +156,42 @@ def detect_license(repository_dir: Path, license_files: list[str]) -> str | None
     return "Apache-2.0"
 
 
+def iter_python_files(repository_dir: Path):
+    """Yield Python files while pruning known non-source directories."""
+    for root, directories, filenames in os.walk(repository_dir):
+        directories[:] = sorted(
+            directory
+            for directory in directories
+            if directory.lower() not in EXCLUDED_SOURCE_DIRECTORIES
+        )
+        for filename in sorted(filenames):
+            if filename.endswith(".py"):
+                yield Path(root) / filename
+
+
+def classify_python_file(path: Path) -> tuple[str, str | None]:
+    """Classify a Python file from its parsed import statements."""
+    try:
+        with tokenize.open(path) as file:
+            tree = ast.parse(file.read(), filename=str(path))
+    except (OSError, SyntaxError, ValueError) as error:
+        return "ecosystem", str(error)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+                alias.name == "jax" or alias.name.startswith("jax.")
+                for alias in node.names
+            ):
+            return "direct", None
+
+        if isinstance(node, ast.ImportFrom) and node.level == 0:
+            module = node.module or ""
+            if module == "jax" or module.startswith("jax."):
+                return "direct", None
+
+    return "ecosystem", None
+
+
 def write_repositories(path: Path, repositories: list[Any]) -> None:
     """Write the updated repository manifest with stable formatting."""
     with path.open("w", encoding="utf-8", newline="\n") as file:
@@ -151,8 +199,104 @@ def write_repositories(path: Path, repositories: list[Any]) -> None:
         file.write("\n")
 
 
+def write_raw_dataset(path: Path, repositories: list[Any]) -> None:
+    """Write one raw JSONL record for every candidate Python file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_suffix(".jsonl.tmp")
+
+    try:
+        with temporary_path.open("w", encoding="utf-8", newline="\n") as output:
+            for entry in repositories:
+                if entry.get("include") is not True:
+                    continue
+
+                repo = entry["repo"]
+                repository_dir = REPOS_DIR / repo.replace("/", "__")
+                python_files = sorted(
+                    iter_python_files(repository_dir),
+                    key=lambda file: file.relative_to(repository_dir).as_posix(),
+                )
+
+                for source_path in python_files:
+                    relative_path = source_path.relative_to(repository_dir).as_posix()
+                    try:
+                        source = source_path.read_bytes().decode("utf-8")
+                    except (OSError, UnicodeDecodeError) as error:
+                        raise RuntimeError(
+                            f"Could not read {repo}/{relative_path} as UTF-8: {error}"
+                        ) from error
+
+                    jax_relevance, parse_error = classify_python_file(source_path)
+                    if parse_error is not None:
+                        print(
+                            f"[warning] {repo}/{relative_path}: could not parse; "
+                            "classified as ecosystem",
+                            file=sys.stderr,
+                        )
+
+                    record = {
+                        "repo": repo,
+                        "commit": entry["commit"],
+                        "path": relative_path,
+                        "license": entry["license_detected"],
+                        "jax_relevance": jax_relevance,
+                        "source": source,
+                    }
+                    output.write(
+                        json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+                    )
+                    output.write("\n")
+
+        temporary_path.replace(path)
+    except (OSError, RuntimeError):
+        temporary_path.unlink(missing_ok=True)
+        raise
+
+
+def validate_raw_dataset(path: Path) -> dict[str, int | bool]:
+    """Parse the JSONL output and validate its record schema."""
+    expected_fields = {
+        "repo",
+        "commit",
+        "path",
+        "license",
+        "jax_relevance",
+        "source",
+    }
+    records = 0
+    direct = 0
+    ecosystem = 0
+    empty_source = 0
+    all_lines_parse = True
+    all_fields_exact = True
+
+    with path.open(encoding="utf-8") as dataset:
+        for line in dataset:
+            records += 1
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                all_lines_parse = False
+                continue
+
+            all_fields_exact &= set(record) == expected_fields
+            direct += record.get("jax_relevance") == "direct"
+            ecosystem += record.get("jax_relevance") == "ecosystem"
+            empty_source += record.get("source") == ""
+
+    return {
+        "records": records,
+        "direct": direct,
+        "ecosystem": ecosystem,
+        "empty_source": empty_source,
+        "bytes": path.stat().st_size,
+        "all_lines_parse": all_lines_parse,
+        "all_fields_exact": all_fields_exact,
+    }
+
+
 def main() -> int:
-    """Clone enabled repositories and record commit and license metadata."""
+    """Collect repository metadata and raw Python source records."""
     try:
         repositories = load_repositories(REPOS_FILE)
         REPOS_DIR.mkdir(parents=True, exist_ok=True)
@@ -227,6 +371,19 @@ def main() -> int:
         return 1
 
     print(f"[write] Updated repository metadata in {REPOS_FILE}")
+
+    try:
+        write_raw_dataset(RAW_DATASET_FILE, repositories)
+        validation = validate_raw_dataset(RAW_DATASET_FILE)
+    except (OSError, RuntimeError) as error:
+        print(f"[error] Could not write raw dataset: {error}", file=sys.stderr)
+        return 1
+
+    print(f"[write] Wrote raw Python source to {RAW_DATASET_FILE}")
+    print(
+        "[validate] "
+        + ", ".join(f"{name}={value}" for name, value in validation.items())
+    )
     print("Collection finished successfully.")
     return 0
 
