@@ -1,0 +1,8 @@
+# Normalize text files and store them with LF line endings
+* text=auto
+
+# Source/config files should use LF
+*.py   text eol=lf
+*.json text eol=lf
+*.md   text eol=lf
+*.txt  text eol=lf
