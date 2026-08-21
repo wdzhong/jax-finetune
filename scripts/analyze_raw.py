@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
+import io
 import json
 import statistics
+import tokenize
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -42,6 +45,18 @@ OTHER_TOP_LEVEL_DIRECTORIES = {
     "tools",
 }
 LONG_LINE_THRESHOLDS = (1_000, 10_000, 100_000)
+NEAR_DUPLICATE_MIN_BYTES = 1_000
+NEAR_DUPLICATE_MIN_LINES = 50
+SHINGLE_SIZE = 5
+IGNORED_TOKEN_TYPES = {
+    tokenize.ENCODING,
+    tokenize.NL,
+    tokenize.NEWLINE,
+    tokenize.INDENT,
+    tokenize.DEDENT,
+    tokenize.COMMENT,
+    tokenize.ENDMARKER,
+}
 
 
 def count_source_lines(source: str) -> int:
@@ -137,6 +152,72 @@ def summarize_duplicates(
     }
 
 
+def make_token_shingles(source_data: bytes) -> set[tuple[str, ...]]:
+    """Build exact 5-token shingles after removing layout and comment tokens."""
+    token_strings = [
+        token.string
+        for token in tokenize.tokenize(io.BytesIO(source_data).readline)
+        if token.type not in IGNORED_TOKEN_TYPES
+    ]
+    return {
+        tuple(token_strings[index : index + SHINGLE_SIZE])
+        for index in range(len(token_strings) - SHINGLE_SIZE + 1)
+    }
+
+
+def analyze_near_duplicates(candidates: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compare every non-identical candidate pair using shingle Jaccard similarity."""
+    similarity_bands = Counter()
+    highest_pairs: list[tuple[float, int, dict[str, Any]]] = []
+    comparisons = 0
+    exact_pairs_skipped = 0
+    pair_number = 0
+
+    for left_index, left in enumerate(candidates):
+        for right_index in range(left_index + 1, len(candidates)):
+            right = candidates[right_index]
+            if left["sha256"] == right["sha256"]:
+                exact_pairs_skipped += 1
+                continue
+
+            comparisons += 1
+            left_shingles = left["shingles"]
+            right_shingles = right["shingles"]
+            intersection_size = len(left_shingles & right_shingles)
+            union_size = len(left_shingles) + len(right_shingles) - intersection_size
+            similarity = intersection_size / union_size if union_size else 0.0
+
+            if similarity >= 0.90:
+                similarity_bands[">= 0.90"] += 1
+            elif similarity >= 0.80:
+                similarity_bands[">= 0.80 and < 0.90"] += 1
+            elif similarity >= 0.70:
+                similarity_bands[">= 0.70 and < 0.80"] += 1
+
+            pair = {
+                "similarity": similarity,
+                "left": left,
+                "right": right,
+                "same_repository": left["repo"] == right["repo"],
+            }
+            heap_entry = (similarity, pair_number, pair)
+            pair_number += 1
+            if len(highest_pairs) < 30:
+                heapq.heappush(highest_pairs, heap_entry)
+            elif heap_entry > highest_pairs[0]:
+                heapq.heapreplace(highest_pairs, heap_entry)
+
+    return {
+        "candidate_files_analyzed": len(candidates),
+        "comparisons": comparisons,
+        "exact_pairs_skipped": exact_pairs_skipped,
+        "similarity_bands": similarity_bands,
+        "highest_pairs": [
+            entry[2] for entry in sorted(highest_pairs, reverse=True)
+        ],
+    }
+
+
 def analyze_dataset(path: Path) -> dict[str, Any]:
     """Stream a JSONL dataset and accumulate descriptive statistics."""
     file_sizes: list[int] = []
@@ -148,6 +229,10 @@ def analyze_dataset(path: Path) -> dict[str, Any]:
     files_with_long_lines = {threshold: 0 for threshold in LONG_LINE_THRESHOLDS}
     largest_files: list[tuple[int, str, str, str]] = []
     source_hash_groups: dict[str, dict[str, Any]] = {}
+    near_duplicate_candidates: list[dict[str, Any]] = []
+    near_duplicate_eligible_files = 0
+    near_duplicate_token_errors: list[tuple[str, str, str]] = []
+    candidates_without_shingles = 0
 
     with path.open(encoding="utf-8") as dataset:
         for line_number, line in enumerate(dataset, start=1):
@@ -207,8 +292,39 @@ def analyze_dataset(path: Path) -> dict[str, Any]:
                 )
                 hash_group["files"].append((record["repo"], record["path"]))
 
+                if (
+                    source_bytes >= NEAR_DUPLICATE_MIN_BYTES
+                    and source_lines >= NEAR_DUPLICATE_MIN_LINES
+                ):
+                    near_duplicate_eligible_files += 1
+                    try:
+                        shingles = make_token_shingles(source_data)
+                    except (IndentationError, SyntaxError, tokenize.TokenError) as error:
+                        near_duplicate_token_errors.append(
+                            (record["repo"], record["path"], str(error))
+                        )
+                    else:
+                        candidates_without_shingles += not shingles
+                        near_duplicate_candidates.append(
+                            {
+                                "repo": record["repo"],
+                                "path": record["path"],
+                                "source_bytes": source_bytes,
+                                "source_lines": source_lines,
+                                "jax_relevance": relevance,
+                                "path_category": category,
+                                "sha256": source_hash,
+                                "shingles": shingles,
+                            }
+                        )
+
     if not file_sizes:
         raise RuntimeError("The dataset contains no records.")
+
+    near_duplicates = analyze_near_duplicates(near_duplicate_candidates)
+    near_duplicates["eligible_files"] = near_duplicate_eligible_files
+    near_duplicates["token_errors"] = near_duplicate_token_errors
+    near_duplicates["files_without_shingles"] = candidates_without_shingles
 
     return {
         "files": len(file_sizes),
@@ -225,6 +341,7 @@ def analyze_dataset(path: Path) -> dict[str, Any]:
         "files_with_long_lines": files_with_long_lines,
         "largest_files": sorted(largest_files, reverse=True)[:20],
         "duplicates": summarize_duplicates(source_hash_groups),
+        "near_duplicates": near_duplicates,
     }
 
 
@@ -338,6 +455,77 @@ def print_report(stats: dict[str, Any], path: Path) -> None:
         print("     Paths:")
         for repo, relative_path in group["paths"]:
             print(f"       {repo} / {relative_path}")
+
+    near_duplicates = stats["near_duplicates"]
+    print()
+    print("Exploratory near duplicates")
+    print(
+        "  Candidates: non-empty, at least "
+        f"{NEAR_DUPLICATE_MIN_BYTES:,} UTF-8 bytes and "
+        f"{NEAR_DUPLICATE_MIN_LINES:,} source lines"
+    )
+    print(
+        "  Representation: sets of 5-token shingles; layout tokens and "
+        "comments ignored"
+    )
+    print("  Exact duplicate pairs are skipped; no source normalization is applied")
+    print(f"  Eligible files:                    {near_duplicates['eligible_files']:>10,}")
+    print(
+        f"  Candidate files analyzed:          "
+        f"{near_duplicates['candidate_files_analyzed']:>10,}"
+    )
+    print(
+        f"  Tokenization failures:             "
+        f"{len(near_duplicates['token_errors']):>10,}"
+    )
+    print(
+        f"  Files with no 5-token shingles:    "
+        f"{near_duplicates['files_without_shingles']:>10,}"
+    )
+    print(f"  Pairwise comparisons performed:    {near_duplicates['comparisons']:>10,}")
+    print(
+        f"  Exact-duplicate pairs skipped:     "
+        f"{near_duplicates['exact_pairs_skipped']:>10,}"
+    )
+
+    print()
+    print("Near-duplicate similarity bands")
+    for band in (">= 0.90", ">= 0.80 and < 0.90", ">= 0.70 and < 0.80"):
+        print(f"  {band:22} {near_duplicates['similarity_bands'][band]:>10,} pairs")
+
+    if near_duplicates["token_errors"]:
+        print()
+        print("Tokenization failures")
+        for repo, relative_path, error in near_duplicates["token_errors"]:
+            print(f"  {repo} / {relative_path}: {error}")
+
+    print()
+    print("30 highest-similarity non-identical pairs")
+    for number, pair in enumerate(near_duplicates["highest_pairs"], start=1):
+        left = pair["left"]
+        right = pair["right"]
+        print(
+            f"  {number}. similarity={pair['similarity']:.6f}, "
+            f"same_repository={'yes' if pair['same_repository'] else 'no'}"
+        )
+        print(
+            f"     A: {left['repo']} / {left['path']} "
+            f"({left['source_bytes']:,} bytes, {left['source_lines']:,} lines, "
+            f"{left['jax_relevance']}, {left['path_category']})"
+        )
+        print(
+            f"     B: {right['repo']} / {right['path']} "
+            f"({right['source_bytes']:,} bytes, {right['source_lines']:,} lines, "
+            f"{right['jax_relevance']}, {right['path_category']})"
+        )
+
+    print()
+    print("Near-duplicate analysis limitations")
+    print("  Files below either size threshold are not examined.")
+    print("  Token strings are exact, so identifier or literal changes reduce similarity.")
+    print("  Comments and layout are ignored, and shingle sets discard repetition counts.")
+    print("  Similar pairs are reported independently; they are not clustered.")
+    print("  Pairwise comparison is quadratic and will not scale to a much larger corpus.")
 
 
 def main() -> int:
