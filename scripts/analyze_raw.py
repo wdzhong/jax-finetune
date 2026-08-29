@@ -9,8 +9,10 @@ import json
 import statistics
 import tokenize
 from collections import Counter, defaultdict
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
+
+from path_categories import categorize_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -25,25 +27,6 @@ EXPECTED_FIELDS = {
     "source",
 }
 
-TEST_DIRECTORIES = {"test", "tests"}
-DOCS_EXAMPLE_DIRECTORIES = {
-    "doc",
-    "docs",
-    "example",
-    "examples",
-    "notebook",
-    "notebooks",
-}
-OTHER_TOP_LEVEL_DIRECTORIES = {
-    ".github",
-    "benchmark",
-    "benchmarks",
-    "ci",
-    "script",
-    "scripts",
-    "tool",
-    "tools",
-}
 LONG_LINE_THRESHOLDS = (1_000, 10_000, 100_000)
 NEAR_DUPLICATE_MIN_BYTES = 1_000
 NEAR_DUPLICATE_MIN_LINES = 50
@@ -64,29 +47,6 @@ def count_source_lines(source: str) -> int:
     if not source:
         return 0
     return source.count("\n") + (not source.endswith("\n"))
-
-
-def categorize_path(path: str) -> str:
-    """Assign one mutually exclusive category using explicit path rules."""
-    parts = PurePosixPath(path).parts
-    lowered_parts = tuple(part.lower() for part in parts)
-    filename = lowered_parts[-1]
-    directories = set(lowered_parts[:-1])
-
-    if (
-        directories & TEST_DIRECTORIES
-        or filename.startswith("test_")
-        or filename.endswith("_test.py")
-    ):
-        return "tests"
-
-    if directories & DOCS_EXAMPLE_DIRECTORIES:
-        return "docs/examples"
-
-    if len(parts) == 1 or lowered_parts[0] in OTHER_TOP_LEVEL_DIRECTORIES:
-        return "other"
-
-    return "source"
 
 
 def summarize_duplicates(
